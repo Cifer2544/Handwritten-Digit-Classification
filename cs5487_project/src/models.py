@@ -7,6 +7,7 @@
 from abc import ABC, abstractmethod
 
 import numpy as np
+from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier
 
 _REGISTRY = {}
@@ -49,6 +50,14 @@ class Classifier(ABC):
         ...
 
 
+class BayesClassifier(Classifier):
+    """需要输出后验概率的生成式分类器（NB、Gaussian BDR）的公共接口。"""
+
+    @abstractmethod
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        ...
+
+
 @register("1nn")
 class KNN1(Classifier):
     """1-NN + 欧氏距离基线：包一层 sklearn，接入统一接口与注册表。"""
@@ -65,3 +74,97 @@ class KNN1(Classifier):
 
     def predict(self, X):
         return self._clf.predict(X)
+
+
+@register("nb")
+class NaiveBayesBDR(BayesClassifier):
+    """对角协方差高斯 BDR（朴素贝叶斯）。
+
+    每个类只估计 784 个独立方差，参数总量 O(C*d)，是生成式模型里最省样本的。
+    priors: None 用训练集类频率（MLE）；"uniform" 用等先验。
+    var_smoothing: 相对最大方差的正则项，必须 > 0——本数据有 132 个常量像素列，
+        方差为 0 会让高斯似然除零。
+    """
+
+    name = "nb"
+
+    def __init__(self, priors=None, var_smoothing=1e-9):
+        self.priors = priors
+        self.var_smoothing = var_smoothing
+        self._clf = GaussianNB(priors=priors, var_smoothing=var_smoothing)
+
+    def fit(self, X, y):
+        self._clf.fit(X, y)
+        return self
+
+    def predict(self, X):
+        return self._clf.predict(X)
+
+    def predict_proba(self, X):
+        return self._clf.predict_proba(X)
+
+
+@register("fisher")
+class FisherDiscriminant(Classifier):
+    """多分类 Fisher 判别（手写）：Sw/Sb 广义特征值 → 至多 C-1 维 → 最近类均值。
+
+    数值实现要点（与 Mb = pinv(Sw) @ Sb 再 eigh 的常见写法不同）：
+
+    1. Mb 一般**不是对称矩阵**，对它用 np.linalg.eigh 只读一个三角，得到的是
+       错的特征对。正确解法是解广义对称-定问题 Sb w = λ Sw w。
+    2. Sw 在本数据上奇异（132 个常量列使其秩 <= 652），不能直接求逆或分解。
+       这里先对 Sw 做 SVD 白化、丢弃近零方向得到 T（满足 T^T Sw T = I），
+       再对 S = T^T Sb T 做标准对称特征分解，W = T V。
+    3. 该构造保证 W 的每列满足 w^T Sw w = 1；因此投影空间里的欧氏距离
+       恰好对应共享协方差下的 Bayes 判别函数，最近类均值(NCM)是最优决策。
+    """
+
+    name = "fisher"
+
+    def __init__(self, n_components=9, tol=1e-8):
+        self.n_components = n_components
+        self.tol = tol
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype=np.float64)
+        y = np.asarray(y)
+        self.classes_ = np.unique(y)
+        n_features = X.shape[1]
+
+        mean_all = X.mean(axis=0)
+        Sw = np.zeros((n_features, n_features))
+        Sb = np.zeros((n_features, n_features))
+        for c in self.classes_:
+            Xc = X[y == c]
+            D = Xc - Xc.mean(axis=0)
+            Sw += D.T @ D
+            diff = (Xc.mean(axis=0) - mean_all).reshape(-1, 1)
+            Sb += len(Xc) * (diff @ diff.T)
+
+        # 1) 白化 Sw，丢弃数值上为零的方向（常量列导致 Sw 奇异）
+        U, s, _ = np.linalg.svd(Sw, full_matrices=False)
+        keep = s > s.max() * self.tol
+        T = U[:, keep] / np.sqrt(s[keep])
+
+        # 2) 白化空间中的对称特征分解；Sb 秩 <= C-1，故只有 C-1 个非零特征值
+        S = T.T @ Sb @ T
+        S = 0.5 * (S + S.T)
+        eigvals, eigvecs = np.linalg.eigh(S)  # 升序
+        order = np.argsort(eigvals)[::-1]
+        eigvals, eigvecs = eigvals[order], eigvecs[:, order]
+
+        # 3) 取前 min(n_components, C-1) 个方向
+        k = min(self.n_components, eigvecs.shape[1])
+        self.W_ = T @ eigvecs[:, :k]
+        self.eigvals_ = eigvals
+        self.n_components_ = k
+
+        self.class_means_ = np.stack(
+            [(X[y == c] @ self.W_).mean(axis=0) for c in self.classes_]
+        )
+        return self
+
+    def predict(self, X):
+        proj = np.asarray(X, dtype=np.float64) @ self.W_
+        dists = ((proj[:, None, :] - self.class_means_[None, :, :]) ** 2).sum(axis=2)
+        return self.classes_[np.argmin(dists, axis=1)]

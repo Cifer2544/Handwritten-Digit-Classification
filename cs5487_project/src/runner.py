@@ -41,18 +41,26 @@ def evaluate(y_true, y_pred):
     }
 
 
-def predictor_tag(method, pre_cfg):
-    """结果表与文件名共用的标识，例如 lda__std__pca100。"""
+def predictor_tag(method, pre_cfg, hyper=None):
+    """结果表与文件名共用的标识，例如 nb__raw__var_smoothing=1e-09。
+
+    hyper 会拼进标识，保证"同一模型不同超参数"是两条独立记录，
+    否则调参时后一次运行会把前一次悄悄覆盖掉。
+    """
     parts = [method, pre_cfg.get("kind", "raw")]
     if pre_cfg.get("pca_dim"):
         parts.append(f"pca{pre_cfg['pca_dim']}")
+    for key, value in sorted((hyper or {}).items()):
+        parts.append(f"{key}={value}")
     return "__".join(parts)
 
 
-def run_final(make_model, pre_cfg, X, y, trial, method, params=None, save=True):
+def run_final(make_model, pre_cfg, X, y, trial, method, hyper=None, extra=None, save=True):
     """在 trial 的全量训练集上 fit，测试集只 transform 并评估一次。
 
-    返回 (结果表行, 指标字典)；save=True 时同时落盘预测 npz 并追加 csv。
+    hyper: 影响模型本身的超参数，会进入 method 标识与表格列。
+    extra: 附加信息（如 cv_mean），只进入表格列。
+    返回 (结果表行, 指标字典)；save=True 时落盘预测 npz 并写 csv。
     """
     pre = build_preprocessor(**pre_cfg)
     X_tr = pre.fit_transform(X[trial.train_idx])
@@ -62,14 +70,15 @@ def run_final(make_model, pre_cfg, X, y, trial, method, params=None, save=True):
     y_true = y[trial.test_idx]
     y_pred = model.predict(X_te)
     metrics = evaluate(y_true, y_pred)
-    tag = predictor_tag(method, pre_cfg)
+    tag = predictor_tag(method, pre_cfg, hyper)
 
     row = {
         "method": tag,
         "trial": trial.tag,
         "acc": round(metrics["acc"], 4),
         "macro_f1": round(metrics["macro_f1"], 4),
-        **(params or {}),
+        **(hyper or {}),
+        **(extra or {}),
     }
     print(f"  {trial.tag} | {tag:<30s} acc={metrics['acc']:.4f} "
           f"macroF1={metrics['macro_f1']:.4f}")
@@ -88,9 +97,14 @@ def run_final(make_model, pre_cfg, X, y, trial, method, params=None, save=True):
 
 
 def append_row(row, path=CSV_PATH):
+    """写入结果表；同一 (method, trial) 只保留最新一条，重跑不会产生重复行。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([row]).to_csv(path, mode="a", index=False, header=not path.exists(),
-                              float_format="%.4f")
+    new = pd.DataFrame([row])
+    if path.exists():
+        old = pd.read_csv(path)
+        keep = (old["method"] != row["method"]) | (old["trial"] != row["trial"])
+        new = pd.concat([old[keep], new], ignore_index=True)
+    new.to_csv(path, index=False, float_format="%.4f")
 
 
 def reset_results():

@@ -1,4 +1,4 @@
-"""CS5487 课程项目入口：python main.py --stage <eda|smoke|baseline>"""
+"""CS5487 课程项目入口：python main.py --stage <eda|smoke|baseline|nb_fisher>"""
 
 import argparse
 import time
@@ -31,33 +31,46 @@ def run_smoke(_args):
     runner.run_final(make_model, {"kind": "raw"}, X, y, trial, method="1nn-smoke", save=False)
 
 
-BASELINE_PREPS = ({"kind": "raw"}, {"kind": "std"})
+PREPS = ({"kind": "raw"}, {"kind": "std"})
 
 
-def run_baseline(_args):
-    """第三步：1-NN 基线在两个官方 trial 上正式评估，结果写入 results.csv。
-
-    CV 只在该 trial 的训练集内部进行，测试集仅在最后用一次。
-    """
+def _run_grid(method_names, pre_cfgs=PREPS, pca_dims=(None,), hyper_list=(None,)):
+    """在 method × 超参 × 预处理 × pca 维度 × trial 的网格上跑 CV 与测试集评估。"""
     X, y = data.load_digits()
-    make_model = partial(models.build, "1nn")
     rows = []
 
     for trial in data.load_splits():
         X_tr, y_tr = X[trial.train_idx], y[trial.train_idx]
-        for pre_cfg in BASELINE_PREPS:
-            cv_mean, cv_std = runner.cross_validate(make_model, pre_cfg, X_tr, y_tr)
-            print(f"{trial.tag} | {pre_cfg['kind']:<4s} CV = {cv_mean:.4f} ± {cv_std:.4f}")
-            row, _ = runner.run_final(
-                make_model, pre_cfg, X, y, trial, method="1nn",
-                params={"cv_mean": round(cv_mean, 4), "cv_std": round(cv_std, 4)},
-            )
-            rows.append(row)
+        for name in method_names:
+            for hyper in hyper_list:
+                make_model = partial(models.build, name, **(hyper or {}))
+                for pre_cfg in pre_cfgs:
+                    for dim in pca_dims:
+                        cfg = {**pre_cfg, "pca_dim": dim}
+                        cv_mean, cv_std = runner.cross_validate(make_model, cfg, X_tr, y_tr)
+                        tag = runner.predictor_tag(name, cfg, hyper)
+                        print(f"{trial.tag} | {tag:<32s} CV = {cv_mean:.4f} ± {cv_std:.4f}")
+                        row, _ = runner.run_final(
+                            make_model, cfg, X, y, trial, method=name, hyper=hyper,
+                            extra={"cv_mean": round(cv_mean, 4), "cv_std": round(cv_std, 4)},
+                        )
+                        rows.append(row)
 
     runner.summarize(rows)
 
 
-STAGES = {"eda": run_eda, "smoke": run_smoke, "baseline": run_baseline}
+def run_baseline(_args):
+    """第三步：1-NN 基线在两个官方 trial 上正式评估。"""
+    _run_grid(["1nn"])
+
+
+def run_nb_fisher(_args):
+    """第四步：对角协方差 NB BDR 与手写 Fisher 判别（最近类均值决策）。"""
+    _run_grid(["nb", "fisher"])
+
+
+STAGES = {"eda": run_eda, "smoke": run_smoke, "baseline": run_baseline,
+          "nb_fisher": run_nb_fisher}
 
 
 def main():
