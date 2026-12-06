@@ -1,4 +1,4 @@
-"""CS5487 课程项目入口：python main.py --stage <eda|smoke|baseline|nb_fisher|advanced|report>"""
+"""手写数字分类基准测试入口：python main.py --stage <eda|smoke|baseline|nb_fisher|advanced|sweep|report>"""
 
 import argparse
 import time

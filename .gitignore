@@ -10,17 +10,17 @@ materials/
 report.md
 
 # 把报告/PPT 导出成文件的一次性脚本，依赖不随仓库分发的 report.md，属于提交物料
-cs5487_project/tools/
+handwritten_digit_classification/tools/
 
-# ===== cs5487_project 运行产物 =====
+# ===== handwritten_digit_classification 运行产物 =====
 # splits.npz 等中间文件，随时可由 .mat 重建
-cs5487_project/data/*.npz
+handwritten_digit_classification/data/*.npz
 # results.csv 与 predictions/*.npz
-cs5487_project/results/
+handwritten_digit_classification/results/
 # 报告配图，重新跑即可再生成
-cs5487_project/figures/
+handwritten_digit_classification/figures/
 
-# 刻意提交的：cs5487_project/data/raw/digits4000.mat（675KB，保证 clone 后可直接复现）
+# 刻意提交的：handwritten_digit_classification/data/raw/digits4000.mat（675KB，保证 clone 后可直接复现）
 
 # ===== Python =====
 __pycache__/

@@ -86,7 +86,7 @@ Fisher 的白化求解与全协方差估计均为纯 NumPy 实现；所有超参
 ```text
 <repo root>
 ├── README.md
-└── cs5487_project/
+└── handwritten_digit_classification/
     ├── main.py                   # CLI 入口：--stage eda|smoke|baseline|nb_fisher|advanced|sweep|report
     ├── requirements.txt
     ├── src/
@@ -108,7 +108,7 @@ Fisher 的白化求解与全协方差估计均为纯 NumPy 实现；所有超参
 
 ```bash
 git clone <this-repo>
-cd cs5487_project
+cd handwritten_digit_classification
 
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -129,7 +129,7 @@ pip install -r requirements.txt
 ## 🔁 完整复现
 
 ```bash
-cd cs5487_project
+cd handwritten_digit_classification
 python main.py --stage eda
 python main.py --stage baseline --fresh      # --fresh 清空上一轮 results.csv
 python main.py --stage nb_fisher
@@ -159,5 +159,5 @@ python main.py --stage report                # 打印并写入汇总表，保存
 
 ## 📄 说明
 
-- 数据 `digits4000.mat` 来自 City University of Hong Kong CS5487 课程材料（MNIST 子集），仅用于教学与研究演示。
+- 数据 `digits4000.mat` 为 MNIST 的 4,000 张子集（`digits4000`），随仓库提供，保证 clone 后可直接复现。
 - 作者：Huang Minghui。
