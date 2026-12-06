@@ -30,6 +30,21 @@ def cross_validate(make_model, pre_cfg, X, y, n_splits=5, seed=0):
     return float(accs.mean()), float(accs.std())
 
 
+def select_hyper(make_model_of, pre_cfg, X, y, hyper_grid, n_splits=5, seed=0):
+    """在训练集内部按 CV 均值挑超参；返回 (最优 hyper, 最优 CV 均值, 全部结果)。
+
+    make_model_of(hyper) 必须返回一个新的"模型工厂"，这样每个超参都能拿到
+    全新实例，且不受闭包迟到绑定影响。测试集全程不参与，避免选参泄漏。
+    """
+    table = []
+    for hyper in hyper_grid:
+        hyper = dict(hyper or {})
+        mean, std = cross_validate(make_model_of(hyper), pre_cfg, X, y, n_splits, seed)
+        table.append({"hyper": hyper, "cv_mean": mean, "cv_std": std})
+    best = max(table, key=lambda row: row["cv_mean"])
+    return best["hyper"], best["cv_mean"], table
+
+
 def evaluate(y_true, y_pred):
     """总体 acc、macro F1、混淆矩阵与每类 P/R/F1。"""
     report = classification_report(y_true, y_pred, output_dict=True, zero_division=0)
@@ -74,6 +89,7 @@ def run_final(make_model, pre_cfg, X, y, trial, method, hyper=None, extra=None, 
 
     row = {
         "method": tag,
+        "group": predictor_tag(method, pre_cfg),
         "trial": trial.tag,
         "acc": round(metrics["acc"], 4),
         "macro_f1": round(metrics["macro_f1"], 4),
@@ -115,11 +131,18 @@ def reset_results():
 
 
 def summarize(rows):
-    """把多个 trial 的结果按方法聚合为 mean±std，便于直接进报告。"""
+    """按方法族聚合多个 trial 的结果为 mean±std，便于直接进报告。
+
+    聚合键用 group（模型+预处理+pca，不含超参），因为每个 trial 的 CV
+    可能选出不同的最佳超参；若按完整 method 聚合，同一方法会被拆成多行。
+    """
     df = pd.DataFrame(rows)
-    agg = df.groupby("method")["acc"].agg(["mean", "std"]).sort_values("mean", ascending=False)
-    print("\n--- 测试集结果 ---")
-    for method, r in agg.iterrows():
+    key = "group" if "group" in df.columns else "method"
+    agg = (df.groupby(key)["acc"]
+             .agg(["mean", "std", "count"])
+             .sort_values("mean", ascending=False))
+    print("\n--- 测试集结果（每 trial 用各自 CV 选出的超参）---")
+    for name, r in agg.iterrows():
         std = 0.0 if pd.isna(r["std"]) else r["std"]
-        print(f"{method:<32s} {r['mean']:.4f} ± {std:.4f}")
+        print(f"{name:<34s} {r['mean']:.4f} ± {std:.4f}  (n={int(r['count'])})")
     return agg

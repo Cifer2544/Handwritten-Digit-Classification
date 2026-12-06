@@ -168,3 +168,78 @@ class FisherDiscriminant(Classifier):
         proj = np.asarray(X, dtype=np.float64) @ self.W_
         dists = ((proj[:, None, :] - self.class_means_[None, :, :]) ** 2).sum(axis=2)
         return self.classes_[np.argmin(dists, axis=1)]
+
+
+@register("gbdr")
+class GaussianBDR(BayesClassifier):
+    """全协方差多元高斯 BDR：每个类估自己的 d×d 协方差，判别函数是二次的。
+
+    每类参数约 d(d+1)/2 个，必须有 n_c >> d，否则样本协方差不可逆；
+    因此一律配合 PCA 降维，并用 shrinkage 压住小特征值。
+
+    shrinkage 采用"向球形相对收缩"：
+        cov <- (1 - a) * cov_c + a * (tr(cov_c) / d) * I
+    而不是 cov_c + lambda*I。原因：原始像素/主成分之间量纲差异极大
+    （像素方差可达 1e4，尾部主成分方差不到 1），绝对量级的 lambda
+    对低方差维度几乎不起作用、对高方差维度又过度正则，a 的取值无法跨
+    预处理方式比较；相对收缩让 a ∈ [0,1) 有统一含义（"多少比例向等方差靠拢"）。
+    """
+
+    name = "gbdr"
+
+    def __init__(self, shrinkage=0.01, priors=None):
+        self.shrinkage = shrinkage
+        self.priors = priors
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype=np.float64)
+        y = np.asarray(y)
+        if not 0.0 <= self.shrinkage < 1.0:
+            raise ValueError("shrinkage 必须在 [0, 1) 内")
+
+        self.classes_ = np.unique(y)
+        n_samples, n_features = X.shape
+        self.means_, self.covs_, self.log_dets_ = {}, {}, {}
+
+        counts = []
+        eye = np.eye(n_features)
+        for c in self.classes_:
+            Xc = X[y == c]
+            counts.append(len(Xc))
+            mean_c = Xc.mean(axis=0)
+            D = Xc - mean_c
+            cov_c = D.T @ D / max(len(Xc) - 1, 1)
+            cov_c = ((1.0 - self.shrinkage) * cov_c
+                     + self.shrinkage * (np.trace(cov_c) / n_features) * eye)
+
+            self.means_[c] = mean_c
+            self.covs_[c] = cov_c
+            self.log_dets_[c] = np.linalg.slogdet(cov_c)[1]
+
+        if self.priors == "uniform":
+            self.priors_ = np.full(len(self.classes_), 1.0 / len(self.classes_))
+        else:
+            self.priors_ = np.asarray(counts, dtype=np.float64) / n_samples
+        return self
+
+    def decision_function(self, X):
+        """每类的对数后验（差一个公共常数）：log pi_c - 0.5 log|Cov_c| - 0.5 Mahalanobis^2。"""
+        X = np.asarray(X, dtype=np.float64)
+        scores = np.empty((X.shape[0], len(self.classes_)))
+        for i, c in enumerate(self.classes_):
+            diff = X - self.means_[c]
+            solved = np.linalg.solve(self.covs_[c], diff.T).T
+            maha = np.einsum("ij,ij->i", diff, solved)
+            scores[:, i] = (np.log(self.priors_[i])
+                            - 0.5 * self.log_dets_[c]
+                            - 0.5 * maha)
+        return scores
+
+    def predict(self, X):
+        return self.classes_[np.argmax(self.decision_function(X), axis=1)]
+
+    def predict_proba(self, X):
+        scores = self.decision_function(X)
+        scores -= scores.max(axis=1, keepdims=True)
+        proba = np.exp(scores)
+        return proba / proba.sum(axis=1, keepdims=True)
