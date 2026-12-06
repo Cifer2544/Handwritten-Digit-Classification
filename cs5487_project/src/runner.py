@@ -10,6 +10,7 @@ from .data import N_CLASSES, PROJECT_ROOT, build_preprocessor
 RESULTS_DIR = PROJECT_ROOT / "results"
 PRED_DIR = RESULTS_DIR / "predictions"
 CSV_PATH = RESULTS_DIR / "results.csv"
+SWEEP_PATH = RESULTS_DIR / "sweep.csv"
 
 
 def cross_validate(make_model, pre_cfg, X, y, n_splits=5, seed=0):
@@ -30,17 +31,39 @@ def cross_validate(make_model, pre_cfg, X, y, n_splits=5, seed=0):
     return float(accs.mean()), float(accs.std())
 
 
+def cross_validate_grid(make_model_of, pre_cfg, X, y, hyper_grid, n_splits=5, seed=0):
+    """同一预处理下批量评估整组超参：每折只 fit 一次预处理器。
+
+    make_model_of(hyper) 返回模型工厂。返回 [{hyper, cv_mean, cv_std}, ...]，
+    顺序与 hyper_grid 一致；折划分与 cross_validate 完全相同，因此数值可复现。
+    """
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    accs = [[] for _ in hyper_grid]
+
+    for tr, va in skf.split(X, y):
+        pre = build_preprocessor(**pre_cfg)
+        X_tr = pre.fit_transform(X[tr])
+        X_va = pre.transform(X[va])
+        for i, hyper in enumerate(hyper_grid):
+            model = make_model_of(dict(hyper or {}))().fit(X_tr, y[tr])
+            accs[i].append(accuracy_score(y[va], model.predict(X_va)))
+
+    table = []
+    for hyper, acc in zip(hyper_grid, accs):
+        acc = np.asarray(acc)
+        table.append({"hyper": dict(hyper or {}),
+                      "cv_mean": float(acc.mean()),
+                      "cv_std": float(acc.std())})
+    return table
+
+
 def select_hyper(make_model_of, pre_cfg, X, y, hyper_grid, n_splits=5, seed=0):
     """在训练集内部按 CV 均值挑超参；返回 (最优 hyper, 最优 CV 均值, 全部结果)。
 
     make_model_of(hyper) 必须返回一个新的"模型工厂"，这样每个超参都能拿到
     全新实例，且不受闭包迟到绑定影响。测试集全程不参与，避免选参泄漏。
     """
-    table = []
-    for hyper in hyper_grid:
-        hyper = dict(hyper or {})
-        mean, std = cross_validate(make_model_of(hyper), pre_cfg, X, y, n_splits, seed)
-        table.append({"hyper": hyper, "cv_mean": mean, "cv_std": std})
+    table = cross_validate_grid(make_model_of, pre_cfg, X, y, hyper_grid, n_splits, seed)
     best = max(table, key=lambda row: row["cv_mean"])
     return best["hyper"], best["cv_mean"], table
 
@@ -120,7 +143,7 @@ def append_row(row, path=CSV_PATH):
         old = pd.read_csv(path)
         keep = (old["method"] != row["method"]) | (old["trial"] != row["trial"])
         new = pd.concat([old[keep], new], ignore_index=True)
-    new.to_csv(path, index=False, float_format="%.4f")
+    new.to_csv(path, index=False)
 
 
 def reset_results():
@@ -128,6 +151,21 @@ def reset_results():
     if CSV_PATH.exists():
         CSV_PATH.unlink()
         print(f"已清空 {CSV_PATH.name}")
+
+
+def save_sweep(rows, path=SWEEP_PATH):
+    """参数网格整体落盘（一次 sweep 覆盖整个文件，不做增量合并）。
+
+    不要在这里用 float_format：var_smoothing 的 1e-9 会被四舍五入成 0.0000，
+    参数网格就失真了。数值精度在各行构造时就已收敛到 4 位。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(path, index=False)
+    return path
+
+
+def load_sweep(path=SWEEP_PATH):
+    return pd.read_csv(path) if path.exists() else None
 
 
 def summarize(rows):

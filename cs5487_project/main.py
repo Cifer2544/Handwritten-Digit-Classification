@@ -1,4 +1,4 @@
-"""CS5487 课程项目入口：python main.py --stage <eda|smoke|baseline|nb_fisher|advanced>"""
+"""CS5487 课程项目入口：python main.py --stage <eda|smoke|baseline|nb_fisher|advanced|report>"""
 
 import argparse
 import time
@@ -6,7 +6,7 @@ from functools import partial
 
 import numpy as np
 
-from src import data, models, runner
+from src import data, models, plots, runner
 
 
 def run_eda(_args):
@@ -75,7 +75,7 @@ NB_PREPS = ({"kind": "raw"}, {"kind": "std"},
             {"kind": "raw", "pca_dim": 50}, {"kind": "raw", "pca_dim": 100})
 NB_SMOOTHING_GRID = tuple({"var_smoothing": v}
                           for v in (1e-9, 1e-5, 1e-3, 1e-2, 1e-1, 1.0))
-GBDR_PCA_DIMS = (50, 100)
+GBDR_PCA_DIMS = (50, 75, 100)
 GBDR_SHRINKAGE_GRID = tuple({"shrinkage": s}
                             for s in (1e-3, 1e-2, 5e-2, 1e-1, 3e-1, 5e-1))
 
@@ -148,8 +148,72 @@ def run_advanced(_args):
     runner.summarize(rows)
 
 
+SWEEP_NB_PREPS = ({"kind": "raw"}, {"kind": "raw", "pca_dim": 100})
+SWEEP_NB_GRID = tuple({"var_smoothing": v}
+                      for v in (1e-9, 1e-5, 1e-3, 1e-2, 1e-1, 1.0))
+SWEEP_PCA_DIMS = (20, 30, 50, 75, 100, 150, 200)
+SWEEP_SHRINKAGE = tuple({"shrinkage": s}
+                        for s in (1e-3, 1e-2, 5e-2, 1e-1, 3e-1, 5e-1))
+
+
+def run_sweep(_args):
+    """第七步：参数敏感性网格，写入 results/sweep.csv（不影响主结果表）。"""
+    X, y = data.load_digits()
+    rows = []
+
+    for trial in data.load_splits():
+        X_tr, y_tr = X[trial.train_idx], y[trial.train_idx]
+
+        for pre_cfg in SWEEP_NB_PREPS:
+            table = runner.cross_validate_grid(
+                lambda hyper: _factory("nb", hyper), pre_cfg, X_tr, y_tr, SWEEP_NB_GRID)
+            for res in table:
+                rows.append({"model": "nb", "kind": pre_cfg["kind"],
+                             "pca_dim": pre_cfg.get("pca_dim", 0),
+                             "param": "var_smoothing",
+                             "value": res["hyper"]["var_smoothing"],
+                             "trial": trial.tag,
+                             "cv_mean": round(res["cv_mean"], 4),
+                             "cv_std": round(res["cv_std"], 4)})
+            print(f"  {trial.tag} | nb   pca={pre_cfg.get('pca_dim', 0):<4d} 完成 {len(table)} 组")
+
+        for dim in SWEEP_PCA_DIMS:
+            pre_cfg = {"kind": "raw", "pca_dim": dim}
+            table = runner.cross_validate_grid(
+                lambda hyper: _factory("gbdr", hyper), pre_cfg, X_tr, y_tr, SWEEP_SHRINKAGE)
+            for res in table:
+                rows.append({"model": "gbdr", "kind": "raw",
+                             "pca_dim": dim,
+                             "param": "shrinkage",
+                             "value": res["hyper"]["shrinkage"],
+                             "trial": trial.tag,
+                             "cv_mean": round(res["cv_mean"], 4),
+                             "cv_std": round(res["cv_std"], 4)})
+            best = max(table, key=lambda row: row["cv_mean"])
+            print(f"  {trial.tag} | gbdr pca{dim:<4d} 最优 shrinkage="
+                  f"{best['hyper']['shrinkage']} CV={best['cv_mean']:.4f}")
+
+    path = runner.save_sweep(rows)
+    print(f"\n参数网格已写入 {path}（{len(rows)} 行）")
+
+
+def run_report(_args):
+    """第六步：汇总 results.csv 并输出报告用图表（不重训任何模型）。"""
+    X, y = data.load_digits()
+    df = plots.load_results()
+    summary = plots.summary_table(df)
+
+    print("\n" + plots.markdown_table(summary))
+    plots.SUMMARY_PATH.write_text(plots.markdown_table(summary) + "\n", encoding="utf-8")
+    print(f"\n汇总表已写入 {plots.SUMMARY_PATH}")
+
+    for path in plots.make_figures(X, y, df, summary):
+        print(f"图表已保存 {path}")
+
+
 STAGES = {"eda": run_eda, "smoke": run_smoke, "baseline": run_baseline,
-          "nb_fisher": run_nb_fisher, "advanced": run_advanced}
+          "nb_fisher": run_nb_fisher, "advanced": run_advanced,
+          "sweep": run_sweep, "report": run_report}
 
 
 def main():
