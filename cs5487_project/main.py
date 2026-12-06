@@ -1,9 +1,10 @@
-"""CS5487 课程项目入口：python main.py --stage eda"""
+"""CS5487 课程项目入口：python main.py --stage <eda|smoke|baseline>"""
 
 import argparse
 import time
+from functools import partial
 
-from src import data, runner
+from src import data, models, runner
 
 
 def run_eda(_args):
@@ -15,29 +16,48 @@ def run_eda(_args):
 
 
 def run_smoke(_args):
-    """管线自检：临时用 sklearn 的 1-NN 打通 预处理 → CV → 测试集 全流程。
-
-    第三步会用 models.py 里的 1-NN 替换这里的临时工厂。
-    """
-    from sklearn.neighbors import KNeighborsClassifier
-
-    def knn1():
-        return KNeighborsClassifier(n_neighbors=1)
-
+    """管线自检：用注册表的 1-NN 打通 预处理 → CV → 测试集，不写 results.csv。"""
     X, y = data.load_digits()
     trial = data.load_splits()[0]
     X_tr, y_tr = X[trial.train_idx], y[trial.train_idx]
+    make_model = partial(models.build, "1nn")
 
     print("\n--- 训练集 5 折 CV（trial0）---")
     for kind in data.PREPROCESS_KINDS:
-        mean, std = runner.cross_validate(knn1, {"kind": kind}, X_tr, y_tr)
+        mean, std = runner.cross_validate(make_model, {"kind": kind}, X_tr, y_tr)
         print(f"  1-NN + {kind:<4s} CV acc = {mean:.4f} ± {std:.4f}")
 
     print("\n--- trial0 测试集（raw 特征，不写入 results.csv）---")
-    runner.run_final(knn1, {"kind": "raw"}, X, y, trial, method="1nn-smoke", save=False)
+    runner.run_final(make_model, {"kind": "raw"}, X, y, trial, method="1nn-smoke", save=False)
 
 
-STAGES = {"eda": run_eda, "smoke": run_smoke}
+BASELINE_PREPS = ({"kind": "raw"}, {"kind": "std"})
+
+
+def run_baseline(_args):
+    """第三步：1-NN 基线在两个官方 trial 上正式评估，结果写入 results.csv。
+
+    CV 只在该 trial 的训练集内部进行，测试集仅在最后用一次。
+    """
+    X, y = data.load_digits()
+    make_model = partial(models.build, "1nn")
+    rows = []
+
+    for trial in data.load_splits():
+        X_tr, y_tr = X[trial.train_idx], y[trial.train_idx]
+        for pre_cfg in BASELINE_PREPS:
+            cv_mean, cv_std = runner.cross_validate(make_model, pre_cfg, X_tr, y_tr)
+            print(f"{trial.tag} | {pre_cfg['kind']:<4s} CV = {cv_mean:.4f} ± {cv_std:.4f}")
+            row, _ = runner.run_final(
+                make_model, pre_cfg, X, y, trial, method="1nn",
+                params={"cv_mean": round(cv_mean, 4), "cv_std": round(cv_std, 4)},
+            )
+            rows.append(row)
+
+    runner.summarize(rows)
+
+
+STAGES = {"eda": run_eda, "smoke": run_smoke, "baseline": run_baseline}
 
 
 def main():
@@ -45,10 +65,14 @@ def main():
     parser.add_argument("--stage", required=True, choices=sorted(STAGES))
     parser.add_argument("--rebuild-splits", action="store_true",
                         help="忽略缓存，从 .mat 重新生成 data/splits.npz")
+    parser.add_argument("--fresh", action="store_true",
+                        help="先清空 results.csv，保证本次实验的记录是干净的")
     args = parser.parse_args()
 
     if args.rebuild_splits:
         data.load_splits(rebuild=True)
+    if args.fresh:
+        runner.reset_results()
 
     start = time.perf_counter()
     print(f"[stage] {args.stage}")

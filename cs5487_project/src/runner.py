@@ -89,7 +89,15 @@ def run_final(make_model, pre_cfg, X, y, trial, method, params=None, save=True):
 
 def append_row(row, path=CSV_PATH):
     path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([row]).to_csv(path, mode="a", index=False, header=not path.exists())
+    pd.DataFrame([row]).to_csv(path, mode="a", index=False, header=not path.exists(),
+                              float_format="%.4f")
+
+
+def reset_results():
+    """清空 results.csv，避免重跑时同一方法出现两行。"""
+    if CSV_PATH.exists():
+        CSV_PATH.unlink()
+        print(f"已清空 {CSV_PATH.name}")
 
 
 def summarize(rows):
