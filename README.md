@@ -86,18 +86,17 @@ Fisher 的白化求解与全协方差估计均为纯 NumPy 实现；所有超参
 ```text
 <repo root>
 ├── README.md
-└── handwritten_digit_classification/
-    ├── main.py                   # CLI 入口：--stage eda|smoke|baseline|nb_fisher|advanced|sweep|report
-    ├── requirements.txt
-    ├── src/
-    │   ├── data.py               # 读 .mat、构造并校验两个 trial、预处理工厂（raw/unit/std/PCA）
-    │   ├── models.py             # 注册表 + 1-NN / NB / 手写 Fisher / 全协方差 BDR（相对收缩）
-    │   ├── runner.py             # 5 折 CV、超参选择、测试评估、results.csv 记录
-    │   └── plots.py              # 汇总表 + 混淆矩阵 / 错误样本 / PCA 谱 / 参数曲线
-    ├── data/
-    │   └── raw/digits4000.mat    # 675 KB，随仓库提交，clone 后即可运行
-    ├── results/                  # 生成：results.csv、summary.md、sweep.csv、predictions/*.npz
-    └── figures/                  # 生成：6 张 png
+├── requirements.txt
+├── main.py                       # CLI 入口：--stage eda|smoke|baseline|nb_fisher|advanced|sweep|report
+├── src/
+│   ├── data.py                   # 读 .mat、构造并校验两个 trial、预处理工厂（raw/unit/std/PCA）
+│   ├── models.py                 # 注册表 + 1-NN / NB / 手写 Fisher / 全协方差 BDR（相对收缩）
+│   ├── runner.py                 # 5 折 CV、超参选择、测试评估、results.csv 记录
+│   └── plots.py                  # 汇总表 + 混淆矩阵 / 错误样本 / PCA 谱 / 参数曲线
+├── data/
+│   └── raw/digits4000.mat        # 675 KB，随仓库提交，clone 后即可运行
+├── results/                      # 生成：results.csv、summary.md、sweep.csv、predictions/*.npz
+└── figures/                      # 生成：6 张 png
 ```
 
 > `materials/`（课程资料、报告与幻灯片）与 `report.md` 被 `.gitignore` 排除，故不在上图中 —— 本 README 即项目的公开说明。
@@ -108,7 +107,7 @@ Fisher 的白化求解与全协方差估计均为纯 NumPy 实现；所有超参
 
 ```bash
 git clone <this-repo>
-cd handwritten_digit_classification
+cd Handwritten-Digit-Classification
 
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -129,7 +128,7 @@ pip install -r requirements.txt
 ## 🔁 完整复现
 
 ```bash
-cd handwritten_digit_classification
+cd Handwritten-Digit-Classification
 python main.py --stage eda
 python main.py --stage baseline --fresh      # --fresh 清空上一轮 results.csv
 python main.py --stage nb_fisher
