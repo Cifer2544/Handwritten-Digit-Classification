@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from src import data
+from src import data, runner
 
 
 def run_eda(_args):
@@ -14,7 +14,30 @@ def run_eda(_args):
     data.describe(X, y, splits)
 
 
-STAGES = {"eda": run_eda}
+def run_smoke(_args):
+    """管线自检：临时用 sklearn 的 1-NN 打通 预处理 → CV → 测试集 全流程。
+
+    第三步会用 models.py 里的 1-NN 替换这里的临时工厂。
+    """
+    from sklearn.neighbors import KNeighborsClassifier
+
+    def knn1():
+        return KNeighborsClassifier(n_neighbors=1)
+
+    X, y = data.load_digits()
+    trial = data.load_splits()[0]
+    X_tr, y_tr = X[trial.train_idx], y[trial.train_idx]
+
+    print("\n--- 训练集 5 折 CV（trial0）---")
+    for kind in data.PREPROCESS_KINDS:
+        mean, std = runner.cross_validate(knn1, {"kind": kind}, X_tr, y_tr)
+        print(f"  1-NN + {kind:<4s} CV acc = {mean:.4f} ± {std:.4f}")
+
+    print("\n--- trial0 测试集（raw 特征，不写入 results.csv）---")
+    runner.run_final(knn1, {"kind": "raw"}, X, y, trial, method="1nn-smoke", save=False)
+
+
+STAGES = {"eda": run_eda, "smoke": run_smoke}
 
 
 def main():

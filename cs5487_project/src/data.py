@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 from scipy.io import loadmat
 from sklearn.decomposition import PCA
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 # 以 src/ 的上一级为项目根，任何工作目录下运行都能找到数据
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +132,39 @@ def load_splits(path=SPLITS_PATH, rebuild=False):
               test_idx=cached[f"trial{t}_test"].astype(np.int64))
         for t in range(N_TRIALS)
     ]
+
+
+PREPROCESS_KINDS = ("raw", "unit", "std")
+
+
+def _to_unit(X):
+    return X / 255.0
+
+
+def build_preprocessor(kind="raw", pca_dim=None, seed=0):
+    """构建**未 fit** 的预处理 Pipeline，由 CV / 最终评估在各自训练数据上 fit。
+
+    特征变换 kind 与降维 pca_dim 是两个独立维度，可自由组合：
+        raw  - 原始像素 [0, 255]
+        unit - 缩放到 [0, 1]
+        std  - 标准化（尺度无关，故无需先除以 255；132 个常量列会变为全 0）
+    pca_dim: 在特征变换之后再降维，None 表示不降维。
+    """
+    steps = []
+    if kind == "unit":
+        steps.append(("unit", FunctionTransformer(_to_unit)))
+    elif kind == "std":
+        steps.append(("scaler", StandardScaler()))
+    elif kind != "raw":
+        raise ValueError(f"未知预处理类型: {kind}，可选 {PREPROCESS_KINDS}")
+
+    if pca_dim is not None:
+        steps.append(("pca", PCA(n_components=pca_dim, random_state=seed)))
+
+    if not steps:  # raw 且不降维：显式放一个恒等变换，调用方不必判空
+        steps.append(("identity", FunctionTransformer()))
+
+    return Pipeline(steps)
 
 
 def describe(X, y, splits, pca_dims=(50, 100)):
